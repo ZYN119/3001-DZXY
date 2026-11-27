@@ -159,6 +159,14 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
   .freegrid td.lab{width:36px; font-size:10px}
   .chip{font-size:9px; line-height:13px; padding:0 2px}
 }
+
+/* ===== 分段选择（每格人数） ===== */
+.seg{display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; flex:none}
+.seg button{background:transparent; color:var(--muted); border:0; border-radius:0; white-space:nowrap; flex:none;
+            padding:8px 10px; font-size:12.5px; font-weight:500; cursor:pointer}
+.seg button + button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent); color:#fff; font-weight:600}
+@media (max-width:400px){ .seg button{padding:8px 7px; font-size:12px} }
 </style>
 </head>
 <body>
@@ -209,9 +217,13 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
 
     <div class="row">
       <div class="lab">每格排几个人
-        <span class="hint">以前是 2 人一格</span>
+        <span class="hint">人够排 2 个，不够排 1 个</span>
       </div>
-      <input type="number" id="per" value="2" min="1" max="6">
+      <div class="seg" id="perSeg">
+        <button data-v="1">1 人</button>
+        <button data-v="2" class="on">2 人</button>
+        <button data-v="any">1 或 2</button>
+      </div>
     </div>
 
     <div class="row">
@@ -222,8 +234,8 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
     </div>
 
     <div class="row">
-      <div class="lab">避开旅管六班
-        <span class="hint">25 级 6 班和 26 级 6 班都不排</span>
+      <div class="lab">避开 26 级 6 班
+        <span class="hint">只排掉 26 级旅管 6 班；25 级 6 班照常排</span>
       </div>
       <label class="switch"><input type="checkbox" id="avoid6" checked><span></span></label>
     </div>
@@ -317,7 +329,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     free: null,        // {classes:[], free:{cls:Set('d,b')}}
     staff: null,       // {persons:[], msc:Set}
     rosters: [],       // [{label, names:[], count}]
-    cfg: { per: 2, onlyTM: true, avoidMsc: true, avoid6: true, excludeNote: true, exclude: [] },
+    cfg: { per: 2, perMode: "2", onlyTM: true, avoidMsc: true, avoid6: true, excludeNote: true, exclude: [] },
     result: null,
     seed: 1,
     week: 13
@@ -559,7 +571,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     Object.keys(merged).forEach(function (nm) {
       var p = merged[nm];
       var hit = false;
-      if (S.cfg.avoid6 && p.cls.split('-')[1] === '6') { stat.six++; hit = true; }
+      if (S.cfg.avoid6 && p.cls === '26-6') { stat.six++; hit = true; }
       if (S.cfg.avoidMsc && S.staff.msc[nm]) { stat.msc++; hit = true; }
       if (served[nm]) { stat.served++; hit = true; }
       if (S.cfg.excludeNote && p.note) { stat.note++; hit = true; }
@@ -581,7 +593,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   }
 
   function solve(pool, allowShort) {
-    var per = Math.max(1, S.cfg.per | 0);
+    var per = S.cfg.perMode === 'any' ? 2 : Math.max(1, S.cfg.perMode | 0);
     var slots = [];
     for (var b = 0; b < 4; b++) {
       for (var d = 0; d < 5; d++) {
@@ -657,11 +669,18 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     return { slots: slots, pool: pool, eligible: eligible, total: total };
   }
 
+  function perNeed() {
+    return S.cfg.perMode === 'any' ? 1 : Math.max(1, S.cfg.perMode | 0);
+  }
+  function perCap() {
+    return S.cfg.perMode === 'any' ? 2 : Math.max(1, S.cfg.perMode | 0);
+  }
+
   function analyze(res) {
-    var lines = [];
+    var lines = [], need = perNeed();
     res.slots.forEach(function (sl, si) {
       var fill = sl.assigned.length;
-      if (fill >= sl.cap) return;
+      if (fill >= need) return;
       var labels = sl.classes.map(clsLabel).join('、');
       var avail = res.eligible[si].length;
       var why;
@@ -672,8 +691,8 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       } else {
         why = '该时段只有 ' + labels + ' 没课，可用 ' + avail + ' 人，只排到 ' + fill + ' 人。';
       }
-      var allSix = sl.classes.every(function (c) { return c.split('-')[1] === '6'; });
-      if (S.cfg.avoid6 && allSix) why += '（这格只有旅管六班没课，关掉“避开旅管六班”就能补上）';
+      var only26six = sl.classes.every(function (c) { return c === '26-6'; });
+      if (S.cfg.avoid6 && only26six) why += '（这格只有 26 级 6 班没课，关掉“避开 26 级 6 班”就能补上）';
       else if (fill < sl.cap && avail >= sl.cap) why += '（候选够，但会和其他格子抢人，可点“换一版”试试）';
       lines.push({ day: DAYS[sl.d], band: BANDS[sl.b], fill: fill, cap: sl.cap, why: why });
     });
@@ -706,12 +725,16 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     html += '</tbody></table>';
     $('#grid').innerHTML = html;
 
-    var full = res.slots.filter(function (sl) { return sl.assigned.length >= sl.cap; }).length;
-    var empty = 20 - res.slots.length, short = res.slots.filter(function (sl) { return sl.assigned.length < sl.cap; }).length;
+    var need = perNeed(), cap = perCap();
+    var okSlots = res.slots.filter(function (sl) { return sl.assigned.length >= need; }).length;
+    var fullSlots = res.slots.filter(function (sl) { return sl.assigned.length >= cap; }).length;
+    var empty = 20 - res.slots.length;
+    var short = res.slots.length - okSlots;
     $('#summary').innerHTML =
       '<span class="pill">排班 <b>' + res.total + '</b> 人</span>' +
-      '<span class="pill">满格 <b>' + full + '</b>/' + res.slots.length + '</span>' +
-      (short ? '<span class="pill">没排满 <b>' + short + '</b> 格</span>' : '') +
+      '<span class="pill">已排 <b>' + okSlots + '</b>/' + res.slots.length + ' 格</span>' +
+      (cap > need ? '<span class="pill">其中满 2 人 <b>' + fullSlots + '</b> 格</span>' : '') +
+      (short ? '<span class="pill">还差人 <b>' + short + '</b> 格</span>' : '') +
       '<span class="pill">整个时段没人 <b>' + empty + '</b> 格</span>';
 
     var reasons = analyze(res);
@@ -721,7 +744,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       r += '</ul>';
       $('#reasons').innerHTML = r;
     } else {
-      $('#reasons').innerHTML = '<div class="ok">所有格子都排满了。</div>';
+      $('#reasons').innerHTML = '<div class="ok">每个有课的时段都排上人了。</div>';
     }
 
     var rows = '';
@@ -975,10 +998,10 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     P(title + ' · 排班说明', bold.idx);
     P('');
     P('一、本次排班规则', bold.idx);
-    P('1. 每格 ' + S.cfg.per + ' 人；每人本周只排 1 次，不重复。');
+    P('1. 每格 ' + (S.cfg.perMode === 'any' ? '1 或 2 人（人够就排 2 个，不够就排 1 个）' : S.cfg.perMode + ' 人') + '；每人本周只排 1 次，不重复。');
     P('2. 只排无课表覆盖的旅游管理班级：' + S.free.classes.map(clsLabel).join('、') + '。');
     P('3. 只排没课的时段，逐格按无课表核对。');
-    P('4. 已排除：秘书处 ' + (S.cfg.avoidMsc ? '是' : '否') + '；旅管六班 ' + (S.cfg.avoid6 ? '是' : '否') + '；上传的 ' + S.rosters.length + ' 份值班表里出现过的人 ' + S.rosters.reduce(function (a, r) { return a + r.count; }, 0) + ' 人次。');
+    P('4. 已排除：秘书处 ' + (S.cfg.avoidMsc ? '是' : '否') + '；26 级 6 班 ' + (S.cfg.avoid6 ? '是' : '否') + '；上传的 ' + S.rosters.length + ' 份值班表里出现过的人 ' + S.rosters.reduce(function (a, r) { return a + r.count; }, 0) + ' 人次。');
     P('');
     P('二、本次共排 ' + res.total + ' 人（候选池 ' + inc + ' 人）', bold.idx);
     P('');
@@ -1240,7 +1263,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         render();
         var st = built.stat;
         setInfo('#infoRoster', rosterInfoBase +
-          '<br><span class="ok">排除（一人可能同时符合多项）：六班 ' + st.six + ' 人、秘书处 ' + st.msc +
+          '<br><span class="ok">排除（一人可能同时符合多项）：26 级 6 班 ' + st.six + ' 人、秘书处 ' + st.msc +
           ' 人、上传的值班表里出现过 ' + st.served + ' 人、有特殊情况备注 ' + st.note + ' 人、额外排除 ' + st.manual +
           ' 人；非旅管/不在课表 ' + st.notTM + ' 人。最终可排 ' + built.pool.length + ' 人。</span>', true);
       } catch (e) {
@@ -1315,11 +1338,16 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       });
     });
 
-    $('#per').addEventListener('change', function (e) {
-      var v = parseInt(e.target.value, 10);
-      S.cfg.per = (!v || v < 1) ? 1 : Math.min(v, 6);
-      e.target.value = S.cfg.per;
-    });
+    var seg = document.getElementById('perSeg');
+    if (seg) {
+      seg.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('button[data-v]') : null;
+        if (!btn) return;
+        S.cfg.perMode = btn.getAttribute('data-v');
+        [].forEach.call(seg.querySelectorAll('button'), function (b) { b.classList.toggle('on', b === btn); });
+        if (S.result) generate(); else refresh();
+      });
+    }
     [['#avoidMsc', 'avoidMsc'], ['#avoid6', 'avoid6'], ['#excludeNote', 'excludeNote']].forEach(function (p) {
       $(p[0]).addEventListener('change', function (e) { S.cfg[p[1]] = e.target.checked; });
     });

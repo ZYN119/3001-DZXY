@@ -113,23 +113,74 @@ table.detail th{background:var(--chip); font-weight:600; position:sticky; top:0}
   table.grid{font-size:11px}
   table.grid td.slot{width:44px}
 }
+
+/* ===== 无课表网格 ===== */
+.tipline{margin:0 0 10px; font-size:12.5px; color:var(--muted); line-height:1.55}
+.tipline b{color:var(--text)}
+.freegrid{width:100%; border-collapse:collapse; table-layout:fixed; font-size:11px}
+.freegrid th,.freegrid td{border:1px solid var(--line); padding:3px}
+.freegrid th{background:var(--chip); font-weight:600; font-size:12px; padding:6px 2px; text-align:center}
+.freegrid td.lab{color:var(--muted); font-size:10.5px; width:44px; text-align:center; vertical-align:middle; line-height:1.2}
+.freegrid td.cell{cursor:pointer; text-align:center; vertical-align:middle; height:46px; transition:background .12s}
+.freegrid td.cell:active{background:var(--chip)}
+@media (hover:hover){ .freegrid td.cell:hover{background:var(--chip)} }
+.freegrid td.cell.empty .plus{color:var(--accent); font-weight:700; font-size:15px; opacity:.7}
+.chip{display:inline-block; background:#e8efff; border:1px solid #c7d7fb; color:#1e40af;
+      border-radius:5px; padding:0 3px; margin:1px; font-size:9.5px; line-height:14px; white-space:nowrap}
+@media (prefers-color-scheme: dark){
+  .chip{background:#1e2a44; border-color:#2f4370; color:#c7d7fb}
+}
+.freebar{display:flex; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap; font-size:12px; color:var(--muted)}
+.freebar .grow{flex:1}
+.freebar b{color:var(--text)}
+button.small{padding:7px 11px; font-size:12px; border-radius:9px}
+.filelabel{display:inline-block; cursor:pointer}
+.filelabel input{display:none}
+
+/* ===== 选班级弹层 ===== */
+.picker{position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:60; display:flex; align-items:flex-end; justify-content:center}
+@media (min-width:640px){ .picker{align-items:center} }
+.picker-panel{background:var(--card); width:100%; max-width:460px; border-radius:16px 16px 0 0;
+              padding:14px 14px 16px; max-height:86vh; display:flex; flex-direction:column; gap:8px}
+@media (min-width:640px){ .picker-panel{border-radius:16px} }
+.picker-head{display:flex; justify-content:space-between; align-items:center; font-size:14px}
+.picker-note{font-size:12px; color:var(--muted)}
+.picker-note b{color:var(--text)}
+.iconbtn{background:transparent; border:0; font-size:18px; padding:2px 8px; color:var(--muted); cursor:pointer}
+.picker-body{display:grid; grid-template-columns:1fr 1fr; gap:8px; overflow:auto; padding:2px; flex:1}
+.clsbtn{border:1px solid var(--line); background:transparent; color:var(--text); border-radius:10px;
+        padding:11px 6px; font-size:13px; font-weight:500; cursor:pointer}
+.clsbtn.on{background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600}
+.picker-foot{display:flex; gap:8px; justify-content:flex-end; padding-top:2px}
+
+.chip.more{background:transparent; border-style:dashed; color:var(--muted)}
+@media (max-width:430px){
+  .freegrid th{font-size:11px; padding:5px 1px}
+  .freegrid td.lab{width:36px; font-size:10px}
+  .chip{font-size:9px; line-height:13px; padding:0 2px}
+}
 </style>
 </head>
 <body>
 <header>
   <h1>3001 值班表生成器</h1>
-  <p class="sub">导入三份表 → 自动排班 → 导出和以前一模一样的 xlsx</p>
+  <p class="sub">填无课表 → 传要避开的值班表 → 排班 → 导出和以前一样的 xlsx</p>
 </header>
 
 <main>
   <section class="card">
-    <h2><span class="n">①</span>无课表</h2>
-    <label class="drop" id="dropFree">
-      <input type="file" id="fileFree" accept=".xlsx,.xls">
-      <span class="drop-title">选择或拖入《25,26旅游管理无课表》</span>
-      <span class="drop-sub">班级 × 时段 的那张表</span>
-    </label>
-    <div class="fileinfo" id="infoFree">还没导入</div>
+    <h2><span class="n">①</span>无课表（点格子选“没课的班级”）</h2>
+    <p class="tipline">格子里的班级 = <b>那个时段没课</b>的人。每周课表不一样，按当周填；填过的会自动存在这台设备上，刷新不丢。</p>
+    <div id="freeGrid"></div>
+    <div class="freebar">
+      <span id="freeStat">还没填，点格子选“没课的班级”</span>
+      <span class="grow"></span>
+      <button class="ghost small" id="btnFreeClear">清空</button>
+      <label class="ghost small filelabel">
+        从 Excel 导入
+        <input type="file" id="fileFree" accept=".xlsx,.xls">
+      </label>
+    </div>
   </section>
 
   <section class="card">
@@ -143,11 +194,12 @@ table.detail th{background:var(--chip); font-weight:600; position:sticky; top:0}
   </section>
 
   <section class="card">
-    <h2><span class="n">③</span>前两周值班表</h2>
+    <h2><span class="n">③</span>要避开的值班表</h2>
+    <p class="tipline">上传<b>哪几周</b>就避开那几周的人——想避开几周就传几个文件；一个都不传就谁也不排除。</p>
     <label class="drop" id="dropRoster">
       <input type="file" id="fileRoster" accept=".xlsx,.xls" multiple>
-      <span class="drop-title">选择第 11、12 周两张表（可多选）</span>
-      <span class="drop-sub">表里出现过的人，这次不再排</span>
+      <span class="drop-title">选择或拖入要避开的那几周值班表（可多选）</span>
+      <span class="drop-sub">表里出现过的人，这次都不排</span>
     </label>
     <div class="fileinfo" id="infoRoster">还没导入</div>
   </section>
@@ -200,7 +252,7 @@ table.detail th{background:var(--chip); font-weight:600; position:sticky; top:0}
 
   <section class="card">
     <h2><span class="n">⑤</span>排班结果</h2>
-    <button id="btnGen" class="primary" disabled>先把三份表都导入</button>
+    <button id="btnGen" class="primary" disabled>还差：填无课表 / 传人员表</button>
     <div class="summary" id="summary"></div>
     <div id="grid"></div>
     <div class="reasons" id="reasons"></div>
@@ -218,6 +270,22 @@ table.detail th{background:var(--chip); font-weight:600; position:sticky; top:0}
 
   <p class="foot">全部在本地浏览器里算，不上传任何文件 · 导出格式取自第 12 周值班表</p>
 </main>
+
+<div id="picker" class="picker hidden">
+  <div class="picker-panel">
+    <div class="picker-head">
+      <b id="pickerTitle">选班级</b>
+      <button class="iconbtn" id="pickerClose">✕</button>
+    </div>
+    <div class="picker-note">点亮 = 这个时段<b>没课</b>，可以排班</div>
+    <div class="picker-body" id="pickerBody"></div>
+    <div class="picker-foot">
+      <button class="ghost small" id="pickerAll">全选</button>
+      <button class="ghost small" id="pickerNone">清空</button>
+      <button class="primary small" id="pickerDone" style="width:auto">完成</button>
+    </div>
+  </div>
+</div>
 
 <div id="toast" class="toast"></div>
 <div id="busy" class="busy hidden"><div>处理中…</div></div>
@@ -910,7 +978,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     P('1. 每格 ' + S.cfg.per + ' 人；每人本周只排 1 次，不重复。');
     P('2. 只排无课表覆盖的旅游管理班级：' + S.free.classes.map(clsLabel).join('、') + '。');
     P('3. 只排没课的时段，逐格按无课表核对。');
-    P('4. 已排除：秘书处 ' + (S.cfg.avoidMsc ? '是' : '否') + '；旅管六班 ' + (S.cfg.avoid6 ? '是' : '否') + '；前 ' + S.rosters.length + ' 份值班表里出现过的人 ' + S.rosters.reduce(function (a, r) { return a + r.count; }, 0) + ' 人次。');
+    P('4. 已排除：秘书处 ' + (S.cfg.avoidMsc ? '是' : '否') + '；旅管六班 ' + (S.cfg.avoid6 ? '是' : '否') + '；上传的 ' + S.rosters.length + ' 份值班表里出现过的人 ' + S.rosters.reduce(function (a, r) { return a + r.count; }, 0) + ' 人次。');
     P('');
     P('二、本次共排 ' + res.total + ' 人（候选池 ' + inc + ' 人）', bold.idx);
     P('');
@@ -944,24 +1012,169 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     return { bytes: zipStore(files), name: '3001第' + cnWeek(S.week) + '周值班表.xlsx' };
   }
 
-  /* ---------------- 交互 ---------------- */
+  /* ---------------- 无课表（网页内直接填） ---------------- */
+  var FREE_CLASSES = (function () {
+    var a = [];
+    [25, 26].forEach(function (g) { for (var k = 1; k <= 6; k++) a.push(g + '-' + k); });
+    return a;
+  })();
+  var freeSel = {};       // {cls: {'d,b':1}}
+  var pickerAt = null;    // [d,b]
+
+  function freeLabel(cls) {
+    var p = cls.split('-');
+    return p[0] + '级' + p[1] + '班';
+  }
+  function cmpCls(a, b) {
+    var A = a.split('-'), B = b.split('-');
+    return (parseInt(A[0], 10) - parseInt(B[0], 10)) || (parseInt(A[1], 10) - parseInt(B[1], 10));
+  }
+  function freeCellCount() {
+    return Object.keys(freeSel).reduce(function (n, c) { return n + Object.keys(freeSel[c]).length; }, 0);
+  }
+  function freeSlotCount() {
+    var s = {};
+    Object.keys(freeSel).forEach(function (c) {
+      Object.keys(freeSel[c]).forEach(function (k) { s[k] = 1; });
+    });
+    return Object.keys(s).length;
+  }
+  function freeSync() {
+    var classes = [], free = {};
+    FREE_CLASSES.forEach(function (cls) {
+      var keys = Object.keys(freeSel[cls] || {});
+      if (!keys.length) return;
+      classes.push(cls);
+      free[cls] = new Set(keys);
+    });
+    classes.sort(cmpCls);
+    S.free = classes.length ? { classes: classes, free: free } : null;
+  }
+  function freeSave() {
+    try {
+      var o = {};
+      Object.keys(freeSel).forEach(function (c) {
+        var k = Object.keys(freeSel[c]);
+        if (k.length) o[c] = k;
+      });
+      localStorage.setItem('duty3001.free', JSON.stringify(o));
+    } catch (e) { /* 隐私模式忽略 */ }
+  }
+  function freeLoad() {
+    try {
+      var s = localStorage.getItem('duty3001.free');
+      if (!s) return false;
+      var o = JSON.parse(s), any = false;
+      Object.keys(o).forEach(function (c) {
+        if (FREE_CLASSES.indexOf(c) < 0 || !Array.isArray(o[c])) return;
+        o[c].forEach(function (k) {
+          if (!/^[0-4],[0-3]$/.test(k)) return;
+          (freeSel[c] = freeSel[c] || {})[k] = 1; any = true;
+        });
+      });
+      return any;
+    } catch (e) { return false; }
+  }
+
+  function renderFreeGrid() {
+    var host = document.getElementById('freeGrid');
+    if (!host) return;
+    var html = '<table class="freegrid"><thead><tr><th></th>';
+    DAYS.forEach(function (d) { html += '<th>' + d + '</th>'; });
+    html += '</tr></thead><tbody>';
+    for (var b = 0; b < 4; b++) {
+      html += '<tr><td class="lab">' + BANDS[b] + '</td>';
+      for (var d = 0; d < 5; d++) {
+        var arr = FREE_CLASSES.filter(function (c) { return freeSel[c] && freeSel[c][d + ',' + b]; });
+        html += '<td class="cell' + (arr.length ? '' : ' empty') + '" data-d="' + d + '" data-b="' + b + '">';
+        if (arr.length) {
+          var shown = arr.slice(0, 4);
+          shown.forEach(function (c) { html += '<span class="chip">' + c + '</span>'; });
+          if (arr.length > shown.length) html += '<span class="chip more">+' + (arr.length - shown.length) + '</span>';
+        } else {
+          html += '<span class="plus">＋</span>';
+        }
+        html += '</td>';
+      }
+      html += '</tr>';
+    }
+    html += '</tbody></table>';
+    host.innerHTML = html;
+
+    var n = freeCellCount();
+    var st = document.getElementById('freeStat');
+    if (st) {
+      st.innerHTML = n
+        ? '已占 <b>' + freeSlotCount() + '</b>/20 格 · 共 <b>' + n + '</b> 个“班×时段” · 覆盖 <b>' +
+          (S.free ? S.free.classes.length : 0) + '</b> 个班（25-1 = 25级旅游管理1班）'
+        : '还没填，点格子选“没课的班级”';
+    }
+    refresh();
+  }
+
+  function openPicker(d, b) {
+    pickerAt = [d, b];
+    document.getElementById('pickerTitle').textContent = DAYS[d] + ' ' + BANDS[b] + ' · 哪个班没课？';
+    renderPickerBody();
+    document.getElementById('picker').classList.remove('hidden');
+  }
+  function closePicker() {
+    pickerAt = null;
+    document.getElementById('picker').classList.add('hidden');
+  }
+  function renderPickerBody() {
+    if (!pickerAt) return;
+    var key = pickerAt[0] + ',' + pickerAt[1];
+    var n = 0;
+    document.getElementById('pickerBody').innerHTML = FREE_CLASSES.map(function (c) {
+      var on = freeSel[c] && freeSel[c][key];
+      if (on) n++;
+      return '<button class="clsbtn' + (on ? ' on' : '') + '" data-cls="' + c + '">' + freeLabel(c) + '</button>';
+    }).join('');
+    var note = document.querySelector('.picker-note');
+    if (note) note.innerHTML = '点亮 = 这个时段<b>没课</b>，已选 <b>' + n + '</b> 个班';
+  }
+  function togglePick(cls) {
+    if (!pickerAt) return;
+    var key = pickerAt[0] + ',' + pickerAt[1];
+    freeSel[cls] = freeSel[cls] || {};
+    if (freeSel[cls][key]) delete freeSel[cls][key]; else freeSel[cls][key] = 1;
+    freeSave(); freeSync(); renderPickerBody(); renderFreeGrid();
+  }
+  function pickerSetAll(on) {
+    if (!pickerAt) return;
+    var key = pickerAt[0] + ',' + pickerAt[1];
+    FREE_CLASSES.forEach(function (c) {
+      freeSel[c] = freeSel[c] || {};
+      if (on) freeSel[c][key] = 1; else delete freeSel[c][key];
+    });
+    freeSave(); freeSync(); renderPickerBody(); renderFreeGrid();
+  }
+
+
   function setInfo(id, text, ok) {
     var el = $(id);
     el.innerHTML = text;
     el.className = 'fileinfo' + (ok ? '' : ' err');
   }
 
-  async function onFree(file) {
+  async function importFree(file) {
     busy(true, '正在读无课表…');
     try {
       var wb = await readWB(file);
-      S.free = parseFreeTime(wb);
-      $('#dropFree').classList.add('has');
-      $('#fileFree').value = '';
-      setInfo('#infoFree', '✓ <b>' + esc(file.name) + '</b>：' + S.free.classes.length + ' 个班（' +
-        S.free.classes.map(clsLabel).join('、') + '）', true);
-      refresh();
-    } catch (e) { setInfo('#infoFree', '✗ ' + esc(e.message)); }
+      var pf = parseFreeTime(wb);
+      var next = {}, skipped = 0, cells = 0;
+      Object.keys(pf.free).forEach(function (c) {
+        if (FREE_CLASSES.indexOf(c) < 0) { skipped++; return; }
+        pf.free[c].forEach(function (k) { (next[c] = next[c] || {})[k] = 1; cells++; });
+      });
+      if (!cells) throw new Error('这份表里没读到可用的班级');
+      freeSel = next;
+      freeSave(); freeSync(); renderFreeGrid();
+      toast('已填入 ' + cells + ' 格' + (skipped ? '（忽略 ' + skipped + ' 个不认识的班）' : '') + '，可以再手工改');
+    } catch (e) {
+      toast('导入失败：' + e.message, 4000);
+    }
     busy(false);
   }
 
@@ -1004,8 +1217,15 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 
   function refresh() {
     var ready = !!(S.free && S.staff && S.rosters.length);
-    $('#btnGen').disabled = !ready;
-    $('#btnGen').textContent = ready ? '开始排班' : '先把三份表都导入';
+    var btn = document.getElementById('btnGen');
+    if (!btn) return;
+    btn.disabled = !ready;
+    if (ready) { btn.textContent = '开始排班'; return; }
+    var miss = [];
+    if (!S.free) miss.push('填无课表');
+    if (!S.staff) miss.push('传人员表');
+    if (!S.rosters.length) miss.push('传要避开的表');
+    btn.textContent = '还差：' + miss.join(' / ');
   }
 
   function generate() {
@@ -1021,7 +1241,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         var st = built.stat;
         setInfo('#infoRoster', rosterInfoBase +
           '<br><span class="ok">排除（一人可能同时符合多项）：六班 ' + st.six + ' 人、秘书处 ' + st.msc +
-          ' 人、前两周值过班 ' + st.served + ' 人、有特殊情况备注 ' + st.note + ' 人、额外排除 ' + st.manual +
+          ' 人、上传的值班表里出现过 ' + st.served + ' 人、有特殊情况备注 ' + st.note + ' 人、额外排除 ' + st.manual +
           ' 人；非旅管/不在课表 ' + st.notTM + ' 人。最终可排 ' + built.pool.length + ' 人。</span>', true);
       } catch (e) {
         toast('排班失败：' + e.message, 4000);
@@ -1051,11 +1271,38 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   }
 
   function wire() {
-    $('#fileFree').addEventListener('change', function (e) { if (e.target.files[0]) onFree(e.target.files[0]); });
+    document.getElementById('fileFree').addEventListener('change', function (e) {
+      if (e.target.files[0]) importFree(e.target.files[0]);
+      e.target.value = '';
+    });
     $('#fileStaff').addEventListener('change', function (e) { if (e.target.files[0]) onStaff(e.target.files[0]); });
     $('#fileRoster').addEventListener('change', function (e) { if (e.target.files.length) onRosters(Array.from(e.target.files)); });
 
-    [['#dropFree', '#fileFree'], ['#dropStaff', '#fileStaff'], ['#dropRoster', '#fileRoster']].forEach(function (pair) {
+    // 无课表网格
+    document.getElementById('freeGrid').addEventListener('click', function (e) {
+      var td = e.target.closest ? e.target.closest('td.cell') : null;
+      if (!td) return;
+      openPicker(parseInt(td.getAttribute('data-d'), 10), parseInt(td.getAttribute('data-b'), 10));
+    });
+    document.getElementById('pickerBody').addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('.clsbtn') : null;
+      if (btn) togglePick(btn.getAttribute('data-cls'));
+    });
+    document.getElementById('pickerAll').addEventListener('click', function () { pickerSetAll(true); });
+    document.getElementById('pickerNone').addEventListener('click', function () { pickerSetAll(false); });
+    document.getElementById('pickerDone').addEventListener('click', closePicker);
+    document.getElementById('pickerClose').addEventListener('click', closePicker);
+    document.getElementById('picker').addEventListener('click', function (e) {
+      if (e.target.id === 'picker') closePicker();
+    });
+    document.getElementById('btnFreeClear').addEventListener('click', function () {
+      if (!freeCellCount()) return;
+      if (!confirm('清空整张无课表？清空后需要重新填。')) return;
+      freeSel = {}; freeSave(); freeSync(); renderFreeGrid();
+      toast('已清空');
+    });
+
+    [['#dropStaff', '#fileStaff'], ['#dropRoster', '#fileRoster']].forEach(function (pair) {
       var el = $(pair[0]);
       el.addEventListener('dragover', function (e) { e.preventDefault(); el.classList.add('has'); });
       el.addEventListener('dragleave', function () { el.classList.remove('has'); });
@@ -1063,8 +1310,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         e.preventDefault();
         var fs = Array.from(e.dataTransfer.files || []);
         if (!fs.length) return;
-        if (pair[0] === '#dropFree') onFree(fs[0]);
-        else if (pair[0] === '#dropStaff') onStaff(fs[0]);
+        if (pair[0] === '#dropStaff') onStaff(fs[0]);
         else onRosters(fs);
       });
     });
@@ -1089,16 +1335,25 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     $('#btnExport').addEventListener('click', exportXlsx);
   }
 
+  function boot() {
+    wire();
+    if (freeLoad()) {
+      freeSync();
+      toast('已恢复上次填的无课表');
+    }
+    renderFreeGrid();
+  }
+
   window.__APP__ = {
     S: S, parseFreeTime: parseFreeTime, parseStaff: parseStaff, parseRoster: parseRoster,
     buildPool: buildPool, solve: solve, analyze: analyze, buildXlsx: buildXlsx, zipStore: zipStore,
-    setCells: setCells, normClass: normClass, generate: generate
+    setCells: setCells, normClass: normClass, generate: generate,
+    freeSel: function () { return freeSel; }, freeCellCount: freeCellCount, renderFreeGrid: renderFreeGrid
   };
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
-  else wire();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
 })();
 </script>
 </body>
 </html>
-

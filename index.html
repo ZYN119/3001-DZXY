@@ -167,6 +167,13 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
 .seg button + button{border-left:1px solid var(--line)}
 .seg button.on{background:var(--accent); color:#fff; font-weight:600}
 @media (max-width:400px){ .seg button{padding:8px 7px; font-size:12px} }
+
+/* ===== 折叠小提示 ===== */
+.mini{margin-top:12px; border-top:1px dashed var(--line); padding-top:10px}
+.mini summary{font-size:13px; color:var(--muted); cursor:pointer}
+.mini ol,.mini ul{margin:10px 0 0; padding-left:20px; font-size:12.5px; color:var(--muted); line-height:1.75}
+.mini li{margin:2px 0}
+.mini b,.mini ol b{color:var(--text)}
 </style>
 </head>
 <body>
@@ -199,6 +206,11 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
       <span class="drop-sub">干事 / 班委 / 主席及部长 三个工作表都行</span>
     </label>
     <div class="fileinfo" id="infoStaff">还没导入</div>
+    <details class="mini">
+      <summary>换一份人员表 / 清除已记住的</summary>
+      <p class="tipline" style="margin:8px 0 6px">这台设备会记住上次导入的人员表，<b>导入过一次以后就不用再选文件</b>。名单变了再点下面的按钮换。</p>
+      <button class="ghost small" id="btnStaffClear">清除已保存的人员表</button>
+    </details>
   </section>
 
   <section class="card">
@@ -279,6 +291,16 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
       <button class="primary hidden" id="btnExport" style="width:auto;flex:1">导出 xlsx</button>
     </div>
   </section>
+
+  <details class="mini">
+    <summary>iPhone 上选不到文件？看这里</summary>
+    <ol>
+      <li>微信里收到 xlsx → 点开文件 → 右上角「…」→ <b>用其他应用打开</b> → <b>存储到“文件”</b></li>
+      <li>选位置 <b>我的 iPhone</b>（或 iCloud 云盘），新建一个文件夹叫「值班表」，存进去</li>
+      <li>回到 Safari 这个页面点导入 → 弹窗底部切到 <b>「浏览」</b> → <b>我的 iPhone</b> → <b>值班表</b></li>
+      <li>「最近项目」一开始是空的，不要在那儿找；文件存进「文件」App 之后就会出现在这里</li>
+    </ol>
+  </details>
 
   <p class="foot">全部在本地浏览器里算，不上传任何文件 · 导出格式取自第 12 周值班表</p>
 </main>
@@ -1201,6 +1223,29 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     busy(false);
   }
 
+  /* ---- 人员表本地记忆：iPhone 上只需导入一次 ---- */
+  function staffSave() {
+    try {
+      if (!S.staff) return;
+      localStorage.setItem('duty3001.staff', JSON.stringify({
+        at: Date.now(),
+        persons: S.staff.persons,
+        msc: Object.keys(S.staff.msc)
+      }));
+    } catch (e) { /* 超限或隐私模式忽略 */ }
+  }
+  function staffLoad() {
+    try {
+      var s = localStorage.getItem('duty3001.staff');
+      if (!s) return 0;
+      var o = JSON.parse(s);
+      if (!o || !Array.isArray(o.persons) || !o.persons.length) return 0;
+      var msc = {};
+      (o.msc || []).forEach(function (n) { msc[n] = 1; });
+      S.staff = { persons: o.persons, msc: msc };
+      return o.persons.length;
+    } catch (e) { return 0; }
+  }
   async function onStaff(file) {
     busy(true, '正在读人员表…');
     try {
@@ -1210,7 +1255,9 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       var m = Object.keys(S.staff.msc).length;
       $('#dropStaff').classList.add('has');
       $('#fileStaff').value = '';
-      setInfo('#infoStaff', '✓ <b>' + esc(file.name) + '</b>：' + n + ' 条人员记录，其中秘书处 ' + m + ' 人', true);
+      staffSave();
+      setInfo('#infoStaff', '✓ <b>' + esc(file.name) + '</b>：' + n + ' 条人员记录，其中秘书处 ' + m +
+        ' 人<br><span class="ok">已记住，下次打开这台设备不用再选文件</span>', true);
       refresh();
     } catch (e) { setInfo('#infoStaff', '✗ ' + esc(e.message)); }
     busy(false);
@@ -1299,6 +1346,17 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       e.target.value = '';
     });
     $('#fileStaff').addEventListener('change', function (e) { if (e.target.files[0]) onStaff(e.target.files[0]); });
+    var btnClearStaff = document.getElementById('btnStaffClear');
+    if (btnClearStaff) {
+      btnClearStaff.addEventListener('click', function () {
+        if (!confirm('清除这台设备上记住的人员表？下次要重新选文件。')) return;
+        try { localStorage.removeItem('duty3001.staff'); } catch (e) {}
+        S.staff = null;
+        setInfo('#infoStaff', '还没导入');
+        document.getElementById('dropStaff').classList.remove('has');
+        refresh();
+      });
+    }
     $('#fileRoster').addEventListener('change', function (e) { if (e.target.files.length) onRosters(Array.from(e.target.files)); });
 
     // 无课表网格
@@ -1365,6 +1423,11 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 
   function boot() {
     wire();
+    var nStaff = staffLoad();
+    if (nStaff) {
+      setInfo('#infoStaff', '✓ 已恢复上次导入的人员表（' + nStaff + ' 条）<br><span class="ok">不用再选文件；要换一份就点下面的“清除”</span>', true);
+      $('#dropStaff').classList.add('has');
+    }
     if (freeLoad()) {
       freeSync();
       toast('已恢复上次填的无课表');

@@ -174,6 +174,18 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
 .mini ol,.mini ul{margin:10px 0 0; padding-left:20px; font-size:12.5px; color:var(--muted); line-height:1.75}
 .mini li{margin:2px 0}
 .mini b,.mini ol b{color:var(--text)}
+
+/* ===== 已选值班表列表 ===== */
+.ritem{display:flex; align-items:center; gap:8px; padding:8px 10px; margin-top:8px;
+       border:1px solid var(--line); border-radius:10px; background:var(--bg)}
+.ritem .rname{flex:1; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.ritem .rmeta{font-size:12px; color:var(--muted); flex:none}
+.rkill{background:transparent; border:0; color:var(--muted); font-size:18px; line-height:1;
+       padding:2px 6px; cursor:pointer; border-radius:6px; flex:none}
+.rkill:hover{color:var(--bad); background:rgba(185,28,28,.08)}
+.rfoot{display:flex; align-items:center; justify-content:space-between; margin-top:10px;
+       font-size:12px; color:var(--muted)}
+.rfoot b{color:var(--text)}
 </style>
 </head>
 <body>
@@ -215,13 +227,14 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
 
   <section class="card">
     <h2><span class="n">③</span>要避开的值班表</h2>
-    <p class="tipline">上传<b>哪几周</b>就避开那几周的人——想避开几周就传几个文件；一个都不传就谁也不排除。</p>
+    <p class="tipline">上传<b>哪几周</b>就避开那几周的人——想避开几周就传几个文件；一个都不传就谁也不排除。<br><b>每次选一个也行</b>，选完再点一次继续选，已选的会留着。</p>
     <label class="drop" id="dropRoster">
       <input type="file" id="fileRoster" accept=".xlsx,.xls" multiple>
-      <span class="drop-title">选择或拖入要避开的那几周值班表（可多选）</span>
-      <span class="drop-sub">表里出现过的人，这次都不排</span>
+      <span class="drop-title">点这里加一份值班表</span>
+      <span class="drop-sub">可以连续点多次，一份一份加</span>
     </label>
-    <div class="fileinfo" id="infoRoster">还没导入</div>
+    <div id="rosterList"></div>
+    <div class="fileinfo" id="infoRoster"></div>
   </section>
 
   <section class="card">
@@ -1266,23 +1279,41 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   async function onRosters(files) {
     busy(true, '正在读值班表…');
     try {
-      var out = [];
       for (var i = 0; i < files.length; i++) {
         var wb = await readWB(files[i]);
         var r = parseRoster(wb);
         r.label = files[i].name;
-        out.push(r);
+        var same = -1;
+        for (var k = 0; k < S.rosters.length; k++) {
+          if (S.rosters[k].label === r.label) { same = k; break; }
+        }
+        if (same >= 0) S.rosters[same] = r; else S.rosters.push(r);
       }
-      S.rosters = out;
       $('#fileRoster').value = '';
-      rosterInfoBase = out.map(function (r) {
-        return '✓ <b>' + esc(r.label) + '</b>：' + r.count + ' 人次';
-      }).join('<br>');
-      setInfo('#infoRoster', rosterInfoBase, true);
-      if (out.length) $('#dropRoster').classList.add('has');
+      renderRosterList();
+      setInfo('#infoRoster', '', true);
       refresh();
     } catch (e) { setInfo('#infoRoster', '✗ ' + esc(e.message)); }
     busy(false);
+  }
+
+  function renderRosterList() {
+    var host = document.getElementById('rosterList');
+    if (!host) return;
+    if (!S.rosters.length) {
+      host.innerHTML = '';
+      document.getElementById('dropRoster').classList.remove('has');
+      return;
+    }
+    document.getElementById('dropRoster').classList.add('has');
+    var total = S.rosters.reduce(function (a, r) { return a + r.count; }, 0);
+    host.innerHTML = S.rosters.map(function (r, i) {
+      return '<div class="ritem"><span class="rname">' + esc(r.label) + '</span>' +
+        '<span class="rmeta">' + r.count + ' 人次</span>' +
+        '<button class="rkill" data-i="' + i + '" aria-label="移除">×</button></div>';
+    }).join('') +
+      '<div class="rfoot"><span>已选 <b>' + S.rosters.length + '</b> 份，共 <b>' + total + '</b> 人次</span>' +
+      '<button class="ghost small" id="btnRosterClear">清空</button></div>';
   }
 
   function refresh() {
@@ -1309,8 +1340,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         S.result.stat = built.stat;
         render();
         var st = built.stat;
-        setInfo('#infoRoster', rosterInfoBase +
-          '<br><span class="ok">排除（一人可能同时符合多项）：26 级 6 班 ' + st.six + ' 人、秘书处 ' + st.msc +
+        setInfo('#infoRoster', '<span class="ok">排除（一人可能同时符合多项）：26 级 6 班 ' + st.six + ' 人、秘书处 ' + st.msc +
           ' 人、上传的值班表里出现过 ' + st.served + ' 人、有特殊情况备注 ' + st.note + ' 人、额外排除 ' + st.manual +
           ' 人；非旅管/不在课表 ' + st.notTM + ' 人。最终可排 ' + built.pool.length + ' 人。</span>', true);
       } catch (e) {
@@ -1358,6 +1388,21 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       });
     }
     $('#fileRoster').addEventListener('change', function (e) { if (e.target.files.length) onRosters(Array.from(e.target.files)); });
+    var rlist = document.getElementById('rosterList');
+    if (rlist) {
+      rlist.addEventListener('click', function (e) {
+        var kill = e.target.closest ? e.target.closest('.rkill') : null;
+        if (kill) {
+          S.rosters.splice(parseInt(kill.getAttribute('data-i'), 10), 1);
+          renderRosterList(); setInfo('#infoRoster', '', true); refresh();
+          return;
+        }
+        if (e.target.id === 'btnRosterClear') {
+          S.rosters = [];
+          renderRosterList(); setInfo('#infoRoster', '', true); refresh();
+        }
+      });
+    }
 
     // 无课表网格
     document.getElementById('freeGrid').addEventListener('click', function (e) {

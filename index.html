@@ -196,6 +196,13 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
 .chk.bad{border-left-color:var(--bad)} .chk.bad h4{color:var(--bad)}
 .chk.warn{border-left-color:var(--warn)} .chk.warn h4{color:var(--warn)}
 .chk.info{border-left-color:var(--line)} .chk.info h4{color:var(--muted)}
+
+/* ===== 检查抬头 ===== */
+.chkfile{margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--chip);
+         font-size:12.5px; line-height:1.6; color:var(--muted); word-break:break-all}
+.chkfile b{color:var(--text)}
+.chkfile .muted{font-size:11.5px}
+.chkfile .mismatch{color:var(--warn); margin-left:4px}
 </style>
 </head>
 <body>
@@ -1052,11 +1059,43 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         var t = line.trim();
         if (!t) return;
         var m = /^(.+?)[\s:：\-]*?(1\d{10})$/.exec(t);
-        if (m) idx[key].people.push({ name: m[1].replace(/\s/g, ''), tel: m[2] });
-        else idx[key].people.push({ name: t, tel: '' });
+        if (m) { idx[key].people.push({ name: m[1].replace(/\s/g, ''), tel: m[2] }); return; }
+        // 号码不合规（位数不对/没写完）时，仍把名字和后面那串数字拆开，别把数字算进名字
+        var m2 = /^([^\d]+?)[\s:：\-]*(\d{2,})$/.exec(t);
+        if (m2) { idx[key].people.push({ name: m2[1].replace(/\s/g, ''), tel: m2[2] }); return; }
+        idx[key].people.push({ name: t.replace(/\s/g, ''), tel: '' });
       });
     });
     return { slots: slots, count: slots.reduce(function (a, s) { return a + s.people.length; }, 0) };
+  }
+
+  function cnNum(s) {
+    if (/^\d+$/.test(s)) return parseInt(s, 10);
+    var map = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+    if (s === '十') return 10;
+    var m1 = /^十([一二三四五六七八九])$/.exec(s);
+    if (m1) return 10 + map[m1[1]];
+    var m2 = /^([一二三四五六七八九])十$/.exec(s);
+    if (m2) return map[m2[1]] * 10;
+    var m3 = /^([一二三四五六七八九])十([一二三四五六七八九])$/.exec(s);
+    if (m3) return map[m3[1]] * 10 + map[m3[2]];
+    return map[s] || 0;
+  }
+
+  function detectWeek(wb, fileName) {
+    var cands = [fileName];
+    wb.SheetNames.forEach(function (n) { cands.push(n); });
+    wb.SheetNames.forEach(function (n) {
+      sheetCells(wb.Sheets[n]).slice(0, 5).forEach(function (x) { cands.push(String(x.v)); });
+    });
+    for (var i = 0; i < cands.length; i++) {
+      var m = /第\s*([0-9一二三四五六七八九十]+)\s*周/.exec(cands[i]);
+      if (m) {
+        var v = cnNum(m[1]);
+        if (v) return v;
+      }
+    }
+    return 0;
   }
 
   function runCheck(grid) {
@@ -1084,7 +1123,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
         } else if (!/^1\d{10}$/.test(p.tel)) {
           warns.push({ where: where, who: p.name, why: '手机号不是 11 位：' + p.tel });
         }
-        var rec = lookup[p.name];
+        var rec = lookup[p.name] || lookup[String(p.name).replace(/[0-9]+$/, '')] || null;
         if (hasStaff && !rec) {
           warns.push({ where: where, who: p.name, why: '人员表里没有这个名字，可能写错字了' });
         }
@@ -1115,11 +1154,23 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     return { errs: errs, warns: warns, infos: infos, total: grid.count, slots: grid.slots.length, hasStaff: hasStaff, hasFree: hasFree };
   }
 
-  function renderCheck(r) {
+  function renderCheck(r, meta) {
     var host = document.getElementById('checkResult');
     if (!host) return;
     if (!r) { host.innerHTML = ''; return; }
-    var html = '<div class="summary">' +
+    meta = meta || {};
+    var head = '<div class="chkfile">📄 <b>' + esc(meta.name || '（未知文件）') + '</b>';
+    if (meta.week) {
+      head += ' · 识别为 <b>第' + cnWeek(meta.week) + '周</b>';
+      if (S.week && meta.week !== S.week) {
+        head += '<span class="mismatch">（你上面设的是第' + cnWeek(S.week) + '周）</span>';
+      }
+    } else {
+      head += ' · 没从文件名/标题里认出周次';
+    }
+    if (meta.time) head += '<br><span class="muted">' + esc(meta.time) + '</span>';
+    head += '</div>';
+    var html = head + '<div class="summary">' +
       '<span class="pill">检查 <b>' + r.total + '</b> 人 / ' + r.slots + ' 格</span>' +
       '<span class="pill">' + (r.errs.length ? '❌ 错误 <b>' + r.errs.length + '</b>' : '✅ 无错误') + '</span>' +
       (r.warns.length ? '<span class="pill">⚠ 提醒 <b>' + r.warns.length + '</b></span>' : '') +
@@ -1148,9 +1199,14 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     busy(true, '正在检查…');
     try {
       var wb = await readWB(file);
+      var wk = detectWeek(wb, file.name);
       var grid = parseRosterGrid(wb);
       var r = runCheck(grid);
-      renderCheck(r);
+      renderCheck(r, {
+        name: file.name,
+        week: wk,
+        time: '检查时间 ' + new Date().toLocaleString('zh-CN')
+      });
       toast('检查完成：' + (r.errs.length ? r.errs.length + ' 个错误' : '没有错误'));
     } catch (e) {
       renderCheck(null);

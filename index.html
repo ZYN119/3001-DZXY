@@ -187,6 +187,15 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
 .rfoot{display:flex; align-items:center; justify-content:space-between; margin-top:10px;
        font-size:12px; color:var(--muted)}
 .rfoot b{color:var(--text)}
+
+/* ===== 检查结果 ===== */
+.chk{margin-top:12px; border-left:3px solid var(--line); padding-left:12px}
+.chk h4{margin:4px 0 4px; font-size:13px}
+.chk ul{margin:0; padding-left:18px; font-size:12.5px; line-height:1.75; color:var(--muted)}
+.chk li b{color:var(--text)}
+.chk.bad{border-left-color:var(--bad)} .chk.bad h4{color:var(--bad)}
+.chk.warn{border-left-color:var(--warn)} .chk.warn h4{color:var(--warn)}
+.chk.info{border-left-color:var(--line)} .chk.info h4{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -307,6 +316,17 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
     </div>
   </section>
 
+  <section class="card">
+    <h2><span class="n">⑥</span>检查已经排好的表</h2>
+    <p class="tipline">手工改过之后，把文件传上来体检：<b>有没有排到有课的时段、有没有重复、有没有排到要避开的人、有没有漏写电话</b>。</p>
+    <label class="drop" id="dropCheck">
+      <input type="file" id="fileCheck" accept=".xlsx,.xls">
+      <span class="drop-title">点这里上传要检查的值班表</span>
+      <span class="drop-sub">导出的原表或手工改过的都行</span>
+    </label>
+    <div id="checkResult"></div>
+  </section>
+
   <details class="mini">
     <summary>iPhone 上选不到文件？看这里</summary>
     <ol>
@@ -417,8 +437,8 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   function normClass(raw) {
     var s = String(raw == null ? '' : raw).replace(/\s/g, '').replace(/[\u3000]/g, '');
     if (!s) return null;
-    var m = /(\d{2})\s*级?\s*(?:旅游管理|旅管|旅游|旅馆)\s*([0-9一二三四五六])\s*班/.exec(s);
-    if (!m) m = /(\d{2})\s*级\s*([0-9一二三四五六])\s*班/.exec(s);
+    var m = /(\d{2})\s*级?\s*(?:旅游管理|旅管|旅游|旅馆)\s*([0-9一二三四五六])\s*班?/.exec(s);
+    if (!m) m = /(\d{2})\s*级\s*([0-9一二三四五六])\s*班?/.exec(s);
     if (!m) {
       // 班委表里只有“旅游管理1班”，默认 26 级
       var m2 = /^(?:旅游管理|旅管|旅游|旅馆)\s*([0-9一二三四五六])\s*班/.exec(s);
@@ -971,7 +991,175 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     return Math.min(120, Math.round(lines * 16 + 4));
   }
 
-  /* ---------------- 无课表导出 ---------------- */
+  /* ---------------- 上传检查 ---------------- */
+  function staffLookup() {
+    var m = {};
+    (S.staff ? S.staff.persons : []).forEach(function (p) {
+      var cls = normClass(p.clsRaw);
+      if (!m[p.name]) m[p.name] = { cls: cls, dept: p.deptRaw || '', tel: p.tel || '' };
+      else if (!m[p.name].cls && cls) m[p.name].cls = cls;
+    });
+    return m;
+  }
+
+  function parseRosterGrid(wb) {
+    var best = null, bestScore = -1, bestCells = null;
+    wb.SheetNames.forEach(function (n) {
+      var w = wb.Sheets[n];
+      var cells = sheetCells(w);
+      var phones = 0, days = 0, bands = 0;
+      cells.forEach(function (x) {
+        var s = String(x.v), t = s.replace(/\s/g, '');
+        if (/1\d{10}/.test(s)) phones++;
+        if (DAYS.indexOf(t) >= 0) days++;
+        if (x.c === 0 && BANDS.indexOf(t) >= 0) bands++;
+      });
+      var ok = (days >= 3 && bands >= 3);
+      var score = (ok ? 100000 : 0) + phones + days * 5 + bands * 5;
+      if (score > bestScore) { bestScore = score; best = w; bestCells = cells; }
+    });
+    if (!best || bestScore < 100000) throw new Error('这个文件里没找到“周一…周五”和“1、2节…”表头，可能不是值班表');
+    var cells = bestCells;
+    var dayAt = {}, bandAt = {};
+    cells.forEach(function (x) {
+      var t = String(x.v).replace(/\s/g, '');
+      if (DAYS.indexOf(t) >= 0 && dayAt[x.c] === undefined) dayAt[x.c] = DAYS.indexOf(t);
+      if (x.c === 0) {
+        var bi = BANDS.indexOf(t);
+        if (bi >= 0) bandAt[x.r] = bi;
+      }
+    });
+    var dayCols = Object.keys(dayAt).map(Number).sort(function (a, b) { return a - b; });
+    var bandRows = Object.keys(bandAt).map(Number).sort(function (a, b) { return a - b; });
+    if (!dayCols.length || !bandRows.length) throw new Error('没找到“周一…周五”或“1、2节…”这些表头，可能格式被改坏了');
+
+    function nearest(arr, v) {
+      var pick = null;
+      arr.forEach(function (k) { if (k <= v) pick = k; });
+      return pick === null ? arr[0] : pick;
+    }
+
+    var slots = [], idx = {};
+    cells.forEach(function (x) {
+      var s = String(x.v);
+      if (!/1\d{10}/.test(s)) return;
+      var d = dayAt[nearest(dayCols, x.c)];
+      var b = bandAt[nearest(bandRows, x.r)];
+      if (d === undefined || b === undefined) return;
+      var key = d + ',' + b;
+      if (!idx[key]) { idx[key] = { d: d, b: b, people: [] }; slots.push(idx[key]); }
+      s.split(/\n/).forEach(function (line) {
+        var t = line.trim();
+        if (!t) return;
+        var m = /^(.+?)[\s:：\-]*?(1\d{10})$/.exec(t);
+        if (m) idx[key].people.push({ name: m[1].replace(/\s/g, ''), tel: m[2] });
+        else idx[key].people.push({ name: t, tel: '' });
+      });
+    });
+    return { slots: slots, count: slots.reduce(function (a, s) { return a + s.people.length; }, 0) };
+  }
+
+  function runCheck(grid) {
+    var errs = [], warns = [], infos = [];
+    var lookup = staffLookup();
+    var hasStaff = Object.keys(lookup).length > 0;
+    var hasFree = !!(S.free && S.free.classes.length);
+    var served = {};
+    S.rosters.forEach(function (r) { r.names.forEach(function (n) { served[n] = 1; }); });
+    var cap = perCap(), need = perNeed();
+    var nameCount = {};
+
+    grid.slots.forEach(function (sl) {
+      var where = DAYS[sl.d] + BANDS[sl.b];
+      if (sl.people.length > cap) {
+        warns.push({ where: where, who: '', why: '这一格排了 ' + sl.people.length + ' 人，超过设定的每格 ' + cap + ' 人' });
+      }
+      if (sl.people.length > 0 && sl.people.length < need) {
+        infos.push({ where: where, who: '', why: '这一格只有 ' + sl.people.length + ' 人' });
+      }
+      sl.people.forEach(function (p) {
+        nameCount[p.name] = (nameCount[p.name] || 0) + 1;
+        if (!p.tel) {
+          warns.push({ where: where, who: p.name, why: '这条没写手机号，格式可能被改坏了' });
+        } else if (!/^1\d{10}$/.test(p.tel)) {
+          warns.push({ where: where, who: p.name, why: '手机号不是 11 位：' + p.tel });
+        }
+        var rec = lookup[p.name];
+        if (hasStaff && !rec) {
+          warns.push({ where: where, who: p.name, why: '人员表里没有这个名字，可能写错字了' });
+        }
+        if (S.cfg.avoidMsc && S.staff && S.staff.msc[p.name]) {
+          errs.push({ where: where, who: p.name, why: '是秘书处的人，按规则不该排' });
+        }
+        if (rec && rec.cls === '26-6' && S.cfg.avoid6) {
+          errs.push({ where: where, who: p.name, why: '是 26 级 6 班，按规则不该排' });
+        }
+        if (served[p.name]) {
+          errs.push({ where: where, who: p.name, why: '出现在你上传的“要避开”表里' });
+        }
+        if (hasFree && rec) {
+          if (!S.free.free[rec.cls]) {
+            warns.push({ where: where, who: p.name, why: '所在班级不在当前无课表里，没法判断有没有课' });
+          } else if (!S.free.free[rec.cls].has(sl.d + ',' + sl.b)) {
+            errs.push({ where: where, who: p.name, why: '所在班级这个时段有课！' });
+          }
+        }
+      });
+    });
+
+    Object.keys(nameCount).forEach(function (nm) {
+      if (nameCount[nm] > 1) {
+        errs.push({ where: '—', who: nm, why: '一共排了 ' + nameCount[nm] + ' 次，重复了' });
+      }
+    });
+    return { errs: errs, warns: warns, infos: infos, total: grid.count, slots: grid.slots.length, hasStaff: hasStaff, hasFree: hasFree };
+  }
+
+  function renderCheck(r) {
+    var host = document.getElementById('checkResult');
+    if (!host) return;
+    if (!r) { host.innerHTML = ''; return; }
+    var html = '<div class="summary">' +
+      '<span class="pill">检查 <b>' + r.total + '</b> 人 / ' + r.slots + ' 格</span>' +
+      '<span class="pill">' + (r.errs.length ? '❌ 错误 <b>' + r.errs.length + '</b>' : '✅ 无错误') + '</span>' +
+      (r.warns.length ? '<span class="pill">⚠ 提醒 <b>' + r.warns.length + '</b></span>' : '') +
+      '</div>';
+    if (!r.hasFree) html += '<div class="tipline" style="margin-top:8px">注意：还没填无课表，这次只能查重复、电话、排除名单，查不了“有没有课”。</div>';
+    if (!r.hasStaff) html += '<div class="tipline" style="margin-top:4px">注意：还没传人员表，无法判断每个人的班级。</div>';
+
+    function list(title, arr, cls) {
+      if (!arr.length) return '';
+      var h = '<div class="chk ' + cls + '"><h4>' + title + '（' + arr.length + '）</h4><ul>';
+      arr.forEach(function (x) {
+        h += '<li><b>' + esc(x.where) + '</b>' + (x.who ? ' · ' + esc(x.who) : '') + '：' + esc(x.why) + '</li>';
+      });
+      return h + '</ul></div>';
+    }
+    html += list('错误：必须改', r.errs, 'bad');
+    html += list('提醒：建议看一眼', r.warns, 'warn');
+    html += list('提示', r.infos.slice(0, 8), 'info');
+    if (!r.errs.length && !r.warns.length) {
+      html += '<div class="ok" style="margin-top:10px">✅ 全部通过：没排到有课的时段，没有重复，也没排到要避开的人。</div>';
+    }
+    host.innerHTML = html;
+  }
+
+  async function onCheck(file) {
+    busy(true, '正在检查…');
+    try {
+      var wb = await readWB(file);
+      var grid = parseRosterGrid(wb);
+      var r = runCheck(grid);
+      renderCheck(r);
+      toast('检查完成：' + (r.errs.length ? r.errs.length + ' 个错误' : '没有错误'));
+    } catch (e) {
+      renderCheck(null);
+      document.getElementById('checkResult').innerHTML = '<div class="err">检查失败：' + esc(e.message) + '</div>';
+    }
+    busy(false);
+  }
+
+
   function freeStylesXml() {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
@@ -1566,7 +1754,23 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       });
     }
     $('#fileRoster').addEventListener('change', function (e) { if (e.target.files.length) onRosters(Array.from(e.target.files)); });
-    var rlist = document.getElementById('rosterList');
+    var fc = document.getElementById('fileCheck');
+    if (fc) {
+      fc.addEventListener('change', function (e) {
+        if (e.target.files[0]) onCheck(e.target.files[0]);
+        e.target.value = '';
+      });
+    }
+    var dc = document.getElementById('dropCheck');
+    if (dc) {
+      dc.addEventListener('dragover', function (e) { e.preventDefault(); dc.classList.add('has'); });
+      dc.addEventListener('dragleave', function () { dc.classList.remove('has'); });
+      dc.addEventListener('drop', function (e) {
+        e.preventDefault();
+        var fs = Array.from(e.dataTransfer.files || []);
+        if (fs.length) onCheck(fs[0]);
+      });
+    }    var rlist = document.getElementById('rosterList');
     if (rlist) {
       rlist.addEventListener('click', function (e) {
         var kill = e.target.closest ? e.target.closest('.rkill') : null;

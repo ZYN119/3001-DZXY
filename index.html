@@ -361,6 +361,12 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
       <button class="primary small" id="btnFill" disabled>开始补人</button>
       <span id="fillHint"><span class="muted">两版都选好才能补</span></span>
     </div>
+    <div style="padding-top:12px">
+      <div class="lab" style="margin-bottom:6px">这次不要补的人（可选）
+        <span class="hint">姓名，空格 / 逗号 / 换行隔开；只影响这次补人</span>
+      </div>
+      <textarea id="fillExclude" placeholder="例如：张三 李四"></textarea>
+    </div>
     <div id="fillResult"></div>
   </section>
 
@@ -1285,7 +1291,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 
 
   /* ---------------- 两版对比补人 ---------------- */
-  var fillV1 = null, fillV2 = null;
+  var fillV1 = null, fillV2 = null, fillExclude = [];
 
   function gridModel(grid) {
     var lookup = staffLookup();
@@ -1326,6 +1332,9 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     var served = {};
     S.rosters.forEach(function (r) { r.names.forEach(function (n) { served[n] = 1; }); });
 
+    var manual = {};
+    fillExclude.forEach(function (n) { manual[n] = 1; });
+
     var cands = [];
     Object.keys(lookup).forEach(function (nm) {
       var p = lookup[nm];
@@ -1334,6 +1343,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       if (S.cfg.avoid6 && p.cls === '26-6') return;
       if (used[nm]) return;
       if (served[nm]) return;                       // 上传的“要避开”表里的人不能补
+      if (manual[nm]) return;                       // 这次点名不要的人
       if (S.cfg.excludeNote && p.note) return;
       if (S.cfg.exclude.indexOf(nm) >= 0) return;
       cands.push({ name: nm, cls: p.cls, tel: p.tel, dept: p.dept, sid: p.sid, post: p.post });
@@ -1382,7 +1392,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       }
     }
 
-    return { model: gridModel({ slots: outSlots }), fills: fills, usedCount: Object.keys(used).length, candCount: cands.length };
+    return { model: gridModel({ slots: outSlots }), fills: fills, usedCount: Object.keys(used).length, candCount: cands.length, manualCount: Object.keys(manual).length };
   }
 
   function renderFill(r) {
@@ -1395,6 +1405,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       '<span class="pill">涉及 <b>' + r.fills.length + '</b> 格</span>' +
       '<span class="pill">可用候选 <b>' + r.candCount + '</b> 人</span>' +
       '<span class="pill">已避开两版里的 <b>' + r.usedCount + '</b> 人</span>' +
+      (r.manualCount ? '<span class="pill">你点名排除 <b>' + r.manualCount + '</b> 人</span>' : '') +
       '</div>';
     if (!r.fills.length) {
       html += '<div class="ok" style="margin-top:10px">没有需要补的格子：第二版里每格人数已经够了。</div>';
@@ -2055,7 +2066,10 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     if (fv1) fv1.addEventListener('change', function (e) { if (e.target.files[0]) onFillFile(1, e.target.files[0]); e.target.value = ''; });
     var fv2 = document.getElementById('fileV2');
     if (fv2) fv2.addEventListener('change', function (e) { if (e.target.files[0]) onFillFile(2, e.target.files[0]); e.target.value = ''; });
-    var bfill = document.getElementById('btnFill');
+    var fe = document.getElementById('fillExclude');
+    if (fe) fe.addEventListener('input', function (e) {
+      fillExclude = e.target.value.split(/[\n,，、\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    });    var bfill = document.getElementById('btnFill');
     if (bfill) {
       bfill.addEventListener('click', function () {
         try {

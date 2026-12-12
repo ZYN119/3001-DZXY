@@ -344,6 +344,26 @@ button.small{padding:7px 11px; font-size:12px; border-radius:9px}
     <div id="checkResult"></div>
   </section>
 
+  <section class="card">
+    <h2><span class="n">⑦</span>补人（系统生成的 vs 你改过的）</h2>
+    <p class="tipline">把<b>第一版</b>（系统生成的原表）和<b>第二版</b>（你手工改过名字的）都传上来。系统会把你改到只剩 1 人的格子补回 2 人，<b>并且不会再使用这两版里出现过的任何一个名字</b>，也不会动你已经改好的人。</p>
+    <label class="drop" id="dropV1">
+      <input type="file" id="fileV1" accept=".xlsx,.xls">
+      <span class="drop-title">第一版（系统生成的原表）</span>
+      <span class="drop-sub" id="infoV1">还没选</span>
+    </label>
+    <label class="drop" id="dropV2" style="margin-top:10px">
+      <input type="file" id="fileV2" accept=".xlsx,.xls">
+      <span class="drop-title">第二版（你改过的那份）</span>
+      <span class="drop-sub" id="infoV2">还没选</span>
+    </label>
+    <div class="checkbar" style="margin-top:12px">
+      <button class="primary small" id="btnFill" disabled>开始补人</button>
+      <span id="fillHint"><span class="muted">两版都选好才能补</span></span>
+    </div>
+    <div id="fillResult"></div>
+  </section>
+
   <details class="mini">
     <summary>iPhone 上选不到文件？看这里</summary>
     <ol>
@@ -826,7 +846,8 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     res.slots.forEach(function (sl) {
       sl.assigned.forEach(function (pi) {
         var p = res.pool[pi];
-        var freeTxt = Array.from(S.free.free[p.cls]).sort(function (a, b2) {
+        var fset = (S.free && p.cls && S.free.free[p.cls]) ? S.free.free[p.cls] : new Set();
+        var freeTxt = Array.from(fset).sort(function (a, b2) {
           var A = a.split(',').map(Number), B = b2.split(',').map(Number);
           return A[0] - B[0] || A[1] - B[1];
         }).map(function (k) { var q = k.split(','); return DAYS[+q[0]] + BANDS[+q[1]]; }).join('；');
@@ -1038,8 +1059,14 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     var m = {};
     (S.staff ? S.staff.persons : []).forEach(function (p) {
       var cls = normClass(p.clsRaw);
-      if (!m[p.name]) m[p.name] = { cls: cls, dept: p.deptRaw || '', tel: p.tel || '' };
-      else if (!m[p.name].cls && cls) m[p.name].cls = cls;
+      if (!m[p.name]) {
+        m[p.name] = {
+          cls: cls, dept: p.deptRaw || '', tel: p.tel || '',
+          sid: p.sid || '', post: (p.post && p.post !== '无') ? p.post : '', note: p.note || ''
+        };
+      } else if (!m[p.name].cls && cls) {
+        m[p.name].cls = cls;
+      }
     });
     return m;
   }
@@ -1257,6 +1284,177 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
   }
 
 
+  /* ---------------- 两版对比补人 ---------------- */
+  var fillV1 = null, fillV2 = null;
+
+  function gridModel(grid) {
+    var lookup = staffLookup();
+    var pool = [], index = {}, slots = [];
+    grid.slots.forEach(function (sl) {
+      var assigned = sl.people.map(function (p) {
+        if (index[p.name] === undefined) {
+          var rec = lookup[p.name] || {};
+          index[p.name] = pool.length;
+          pool.push({
+            name: p.name, tel: p.tel || rec.tel || '', cls: rec.cls || null,
+            dept: rec.dept || '', sid: rec.sid || '', post: rec.post || '无'
+          });
+        }
+        return index[p.name];
+      });
+      slots.push({ d: sl.d, b: sl.b, cap: perCap(), assigned: assigned });
+    });
+    var total = slots.reduce(function (a, s) { return a + s.assigned.length; }, 0);
+    return { slots: slots, pool: pool, total: total };
+  }
+
+  function slotPeople(grid, d, b) {
+    for (var i = 0; i < grid.slots.length; i++) {
+      if (grid.slots[i].d === d && grid.slots[i].b === b) return grid.slots[i].people;
+    }
+    return null;
+  }
+
+  function fillGaps(v1, v2) {
+    var lookup = staffLookup();
+    if (!S.free) throw new Error('先在上面填好无课表，不然不知道谁没课');
+
+    var used = {};
+    [v1, v2].forEach(function (g) {
+      g.slots.forEach(function (sl) { sl.people.forEach(function (p) { used[p.name] = 1; }); });
+    });
+    var served = {};
+    S.rosters.forEach(function (r) { r.names.forEach(function (n) { served[n] = 1; }); });
+
+    var cands = [];
+    Object.keys(lookup).forEach(function (nm) {
+      var p = lookup[nm];
+      if (!p.cls || !S.free.free[p.cls]) return;
+      if (S.cfg.avoidMsc && S.staff && S.staff.msc[nm]) return;
+      if (S.cfg.avoid6 && p.cls === '26-6') return;
+      if (used[nm]) return;
+      if (served[nm]) return;                       // 上传的“要避开”表里的人不能补
+      if (S.cfg.excludeNote && p.note) return;
+      if (S.cfg.exclude.indexOf(nm) >= 0) return;
+      cands.push({ name: nm, cls: p.cls, tel: p.tel, dept: p.dept, sid: p.sid, post: p.post });
+    });
+
+    var target = perCap();
+    var classUse = {};
+    v2.slots.forEach(function (sl) {
+      sl.people.forEach(function (p) {
+        var rec = lookup[p.name];
+        if (rec && rec.cls) classUse[rec.cls] = (classUse[rec.cls] || 0) + 1;
+      });
+    });
+
+    var fills = [], taken = {}, outSlots = [];
+    for (var b = 0; b < 4; b++) {
+      for (var d = 0; d < 5; d++) {
+        var cur = (slotPeople(v2, d, b) || []).slice();
+        var had = (slotPeople(v1, d, b) || []).length;
+        var need = target - cur.length;
+        var added = [];
+        if (need > 0 && (had > 0 || cur.length > 0)) {
+          var exist = {};
+          cur.forEach(function (p) { exist[p.name] = 1; });
+          var pool = cands.filter(function (c) {
+            return !taken[c.name] && !exist[c.name] && S.free.free[c.cls].has(d + ',' + b);
+          });
+          var baseCls = cur.length ? (lookup[cur[0].name] || {}).cls : null;
+          pool.sort(function (x, y) {
+            var sx = (baseCls && x.cls === baseCls) ? 0 : 1;
+            var sy = (baseCls && y.cls === baseCls) ? 0 : 1;
+            if (sx !== sy) return sx - sy;
+            return (classUse[x.cls] || 0) - (classUse[y.cls] || 0);
+          });
+          while (need > 0 && pool.length) {
+            var pick = pool.shift();
+            added.push(pick);
+            taken[pick.name] = 1;
+            classUse[pick.cls] = (classUse[pick.cls] || 0) + 1;
+            cur.push({ name: pick.name, tel: pick.tel });
+            need--;
+          }
+        }
+        if (added.length) fills.push({ d: d, b: b, names: added });
+        if (cur.length) outSlots.push({ d: d, b: b, people: cur });
+      }
+    }
+
+    return { model: gridModel({ slots: outSlots }), fills: fills, usedCount: Object.keys(used).length, candCount: cands.length };
+  }
+
+  function renderFill(r) {
+    var host = document.getElementById('fillResult');
+    if (!host) return;
+    if (!r) { host.innerHTML = ''; return; }
+    var totalAdded = r.fills.reduce(function (a, f) { return a + f.names.length; }, 0);
+    var html = '<div class="summary">' +
+      '<span class="pill">补了 <b>' + totalAdded + '</b> 人</span>' +
+      '<span class="pill">涉及 <b>' + r.fills.length + '</b> 格</span>' +
+      '<span class="pill">可用候选 <b>' + r.candCount + '</b> 人</span>' +
+      '<span class="pill">已避开两版里的 <b>' + r.usedCount + '</b> 人</span>' +
+      '</div>';
+    if (!r.fills.length) {
+      html += '<div class="ok" style="margin-top:10px">没有需要补的格子：第二版里每格人数已经够了。</div>';
+    } else {
+      html += '<div class="chk info" style="border-left-color:var(--accent)"><h4>补人明细</h4><ul>';
+      r.fills.forEach(function (f) {
+        html += '<li><b>' + DAYS[f.d] + BANDS[f.b] + '</b>：补 ' +
+          f.names.map(function (p) { return esc(p.name) + '（' + esc(freeLabel(p.cls)) + '）'; }).join('、') + '</li>';
+      });
+      html += '</ul></div>';
+    }
+    host.innerHTML = html + '<div class="actions" style="margin-top:12px">' +
+      '<button class="primary" style="width:auto;flex:1" id="btnFillExport">导出补好的表</button></div>';
+    var be = document.getElementById('btnFillExport');
+    if (be) be.addEventListener('click', function () { exportFilled(r.model); });
+  }
+
+  function exportFilled(model) {
+    var keep = S.result;
+    try {
+      S.result = model;
+      var out = buildXlsx();
+      S.result = keep;
+      var blob = new Blob([out.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = '3001第' + cnWeek(S.week) + '周值班表（补人）.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      toast('已导出补好的表');
+    } catch (e) {
+      S.result = keep;
+      toast('导出失败：' + e.message, 4000);
+    }
+  }
+
+  function refreshFillBtn() {
+    var btn = document.getElementById('btnFill');
+    if (!btn) return;
+    var ready = !!(fillV1 && fillV2);
+    btn.disabled = !ready;
+    var h = document.getElementById('fillHint');
+    if (h) h.innerHTML = ready ? '<span class="muted">两版都读到了</span>' : '<span class="muted">两版都选好才能补</span>';
+  }
+
+  async function onFillFile(which, file) {
+    busy(true, '正在读文件…');
+    try {
+      var wb = await readWB(file);
+      var g = parseRosterGrid(wb);
+      if (which === 1) fillV1 = g; else fillV2 = g;
+      var el = document.getElementById(which === 1 ? 'infoV1' : 'infoV2');
+      if (el) el.textContent = file.name + ' · ' + g.count + ' 人';
+      refreshFillBtn();
+    } catch (e) {
+      toast('读取失败：' + e.message, 4000);
+    }
+    busy(false);
+  }
+
   function freeStylesXml() {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
@@ -1470,12 +1668,13 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
     res.slots.forEach(function (sl) {
       sl.assigned.forEach(function (pi) {
         var p = res.pool[pi];
-        var freeTxt = Array.from(S.free.free[p.cls]).sort(function (a, b2) {
+        var fset = (S.free && p.cls && S.free.free[p.cls]) ? S.free.free[p.cls] : new Set();
+        var freeTxt = Array.from(fset).sort(function (a, b2) {
           var A = a.split(',').map(Number), B = b2.split(',').map(Number);
           return A[0] - B[0] || A[1] - B[1];
         }).map(function (k) { var q = k.split(','); return DAYS[+q[0]] + BANDS[+q[1]]; }).join('；');
         rowsD.push([
-          { v: String(idx++), s: 10 }, { v: p.name, s: 10 }, { v: clsLabel(p.cls), s: 10 },
+          { v: String(idx++), s: 10 }, { v: p.name, s: 10 }, { v: p.cls ? clsLabel(p.cls) : '', s: 10 },
           { v: p.sid || '—', s: 10 }, { v: p.tel, s: 10 }, { v: p.dept || '', s: 10 },
           { v: p.post || '', s: 10 }, { v: DAYS[sl.d] + BANDS[sl.b], s: 10 }, { v: freeTxt, s: 10 }
         ]);
@@ -1852,7 +2051,21 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
       });
     }
     $('#fileRoster').addEventListener('change', function (e) { if (e.target.files.length) onRosters(Array.from(e.target.files)); });
-    var rb = document.getElementById('btnRecheck');
+    var fv1 = document.getElementById('fileV1');
+    if (fv1) fv1.addEventListener('change', function (e) { if (e.target.files[0]) onFillFile(1, e.target.files[0]); e.target.value = ''; });
+    var fv2 = document.getElementById('fileV2');
+    if (fv2) fv2.addEventListener('change', function (e) { if (e.target.files[0]) onFillFile(2, e.target.files[0]); e.target.value = ''; });
+    var bfill = document.getElementById('btnFill');
+    if (bfill) {
+      bfill.addEventListener('click', function () {
+        try {
+          renderFill(fillGaps(fillV1, fillV2));
+        } catch (e) {
+          toast('补人失败：' + e.message, 4000);
+        }
+      });
+    }
+    refreshFillBtn();    var rb = document.getElementById('btnRecheck');
     if (rb) rb.addEventListener('click', function () { if (checkFile) onCheck(checkFile); });
     var fc = document.getElementById('fileCheck');
     if (fc) {
